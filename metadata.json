@@ -1,0 +1,6 @@
+{
+  "name": "Psychological Check-up",
+  "description": "Track daily stress and receive guided mindfulness routines with Calm Companion for college students and university staff. Supports UN SDG 3: Good Health & Well-being.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
