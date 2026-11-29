@@ -1,3 +1,4 @@
+# DISCLAIMER: THIS IS AN EDUCATIONAL PROJECT AND NOT AN ACTUAL MEDICAL / EMERGENCY SERVICE
 # Psychological Check-up
 
 **Psychological Check-up** is a responsive, mobile-first web application designed to help college students and university staff (teachers and non-teaching personnel) track daily stress and practice short, evidence-informed mindfulness routines with **Calm Companion**, an AI psychoeducation assistant.
