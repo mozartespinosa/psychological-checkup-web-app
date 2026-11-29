@@ -125,6 +125,18 @@ The repository includes **`ecosystem.config.cjs`** for running **Psychological C
 
 ---
 
+## Deploy on Vercel
+
+You can also deploy **Psychological Check-up** to Vercel using `vercel.json` and `api/index.js` (which runs the compiled Express server as a serverless function for `/api/routine` and streaming `/api/chat`, while serving `dist/` for all other paths):
+
+1. Import the repository into Vercel (build command: `npm run build`, output directory: `dist`—configured automatically via `vercel.json`).
+2. Add these server-side **Environment Variables** in your Vercel project settings (never commit real keys):
+   - `GEMINI_API_KEY` — Required Gemini API key used by the serverless API routes.
+   - `GEMINI_MODEL` — Optional model override (defaults to `gemini-4-hydrogen`).
+3. Deploy. All `/api/*` requests route to `api/index.js`, and all other routes serve `/index.html`.
+
+---
+
 ## Environment Variable Instructions
 
 Refer to **`.env.example`** in the project root. Never paste real keys into `.env.example`, `ecosystem.config.cjs`, client code under `src/`, or version control.

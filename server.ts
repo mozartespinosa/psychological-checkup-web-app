@@ -23,15 +23,16 @@ import { findMatchedCrisisKeyword } from './src/constants/crisisKeywords.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load local .env file when it exists (without overriding variables already set in process.env)
-const candidateEnvPaths = [
-  path.resolve(process.cwd(), '.env'),
-  path.resolve(__dirname, '.env'),
-  path.resolve(__dirname, '..', '.env'),
-];
-const envFilePath = candidateEnvPaths.find((candidate) => fs.existsSync(candidate));
-if (envFilePath) {
-  dotenv.config({ path: envFilePath });
+if (!process.env.VERCEL) {
+  const candidateEnvPaths = [
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(__dirname, '.env'),
+    path.resolve(__dirname, '..', '.env'),
+  ];
+  const envFilePath = candidateEnvPaths.find((candidate) => fs.existsSync(candidate));
+  if (envFilePath) {
+    dotenv.config({ path: envFilePath });
+  }
 }
 
 function resolvePort(argv: string[], envPort: string | undefined): number {
@@ -301,9 +302,22 @@ function buildGeminiRequest(params: {
   };
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '64kb' }));
+const app = express();
+app.use(express.json({ limit: '64kb' }));
+
+if (process.env.VERCEL) {
+  app.use((req, _res, next) => {
+    const orig = req.headers['x-vercel-original-path'] ?? req.headers['x-matched-path'];
+    if (
+      (req.url === '/api' || req.url.startsWith('/api?')) &&
+      typeof orig === 'string' &&
+      orig.startsWith('/api/')
+    ) {
+      req.url = orig;
+    }
+    next();
+  });
+}
 
   // POST /api/routine — Structured daily check-in guidance
   app.post('/api/routine', async (req, res) => {
@@ -935,38 +949,46 @@ async function startServer() {
     }
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
   const isDevServer =
-    process.env.NODE_ENV !== 'production' && path.extname(__filename) === '.ts';
+    !process.env.VERCEL &&
+    process.env.NODE_ENV !== 'production' &&
+    path.extname(__filename) === '.ts';
 
-  if (isDevServer) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const candidateDistPaths = [
-      path.resolve(__dirname, 'dist'),
-      path.resolve(__dirname, '..', 'dist'),
-      path.resolve(process.cwd(), 'dist'),
-    ];
-    const distPath =
-      candidateDistPaths.find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ??
-      candidateDistPaths[0];
+  async function startLocalOrPm2Server() {
+    if (isDevServer) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const candidateDistPaths = [
+        path.resolve(__dirname, 'dist'),
+        path.resolve(__dirname, '..', 'dist'),
+        path.resolve(process.cwd(), 'dist'),
+      ];
+      const distPath =
+        candidateDistPaths.find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ??
+        candidateDistPaths[0];
 
-    app.use(express.static(distPath));
-    app.use('/api', (_req, res) => {
-      res.status(404).json({ error: 'API endpoint not found.' });
-    });
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
+
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Psychological Check-up server listening on http://localhost:${PORT}`);
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Psychological Check-up server listening on http://localhost:${PORT}`);
-  });
-}
+  if (!process.env.VERCEL) {
+    void startLocalOrPm2Server();
+  }
 
-startServer();
+  export default app;
