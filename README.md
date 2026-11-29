@@ -55,7 +55,7 @@ This project supports **United Nations Sustainable Development Goal 3 (SDG 3): G
 - **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide React icons, Motion, Vite 8
 - **Backend**: Node.js, Express 4 (`tsx` in development, `esbuild` bundle in production)
 - **AI Integration**: `@google/genai` TypeScript SDK (server-side only, defaulting to `gemini-4-hydrogen` with structured JSON output and SSE streaming)
-- **Storage**: Browser `localStorage` for user logs, role, and theme; in-memory per-session chat history on the server (no database required)
+- **Storage**: Browser `localStorage` for user logs, role, and theme; stateless server (the browser sends the full conversation history with each `/api/chat` request, so there is no server-side session memory)
 
 ---
 
@@ -66,7 +66,7 @@ This project supports **United Nations Sustainable Development Goal 3 (SDG 3): G
 - **Node.js** (v20+ recommended) and **npm**
 - A server-side **Gemini API key** (configured as an environment variable, never in client files)
 
-### Installation & Local Development
+### Local Development
 
 1. **Install dependencies**:
    ```bash
@@ -81,18 +81,53 @@ This project supports **United Nations Sustainable Development Goal 3 (SDG 3): G
    ```bash
    npm run dev
    ```
-4. **Type-check and build for production**:
+4. **Type-check, build, and test production locally**:
    ```bash
    npm run lint
    npm run build
    npm start
+   ```
+   - `npm run build` compiles the Vite front end into `dist/` and bundles `server.ts` into plain JavaScript at `dist-server/server.js`.
+   - `npm start` runs `NODE_ENV=production node dist-server/server.js` using plain Node.js with no TypeScript tooling required.
+   - You can override the listening port via `PORT` in `.env`/environment variables or with `-p <port>` / `--port <port>` (for example, `node dist-server/server.js --port 8080`).
+
+---
+
+## PM2 Production Deployment (Linux)
+
+The repository includes **`ecosystem.config.cjs`** for running **Psychological Check-up** under **PM2** on a Linux server with plain Node.js:
+
+1. **Install dependencies & build both front end and server**:
+   ```bash
+   npm ci
+   npm run build
+   ```
+2. **Provide real environment variables** (choose one method; never commit real keys):
+   - **Option A (`.env` file on the server)**:
+     ```bash
+     cp .env.example .env
+     # Edit .env and set GEMINI_API_KEY, GEMINI_MODEL (optional), and PORT (optional)
+     ```
+     The server automatically loads a local `.env` file via `dotenv` when it exists.
+   - **Option B (PM2 `ecosystem.config.cjs` / server environment)**:
+     Update `env_production` values in your server copy or pass environment variables when starting PM2. (The committed `ecosystem.config.cjs` contains placeholder values only.)
+3. **Start the app with PM2**:
+   ```bash
+   pm2 start ecosystem.config.cjs --env production
+   pm2 save
+   ```
+4. **Useful PM2 management commands**:
+   ```bash
+   pm2 status
+   pm2 logs psychological-checkup
+   pm2 restart psychological-checkup --update-env
    ```
 
 ---
 
 ## Environment Variable Instructions
 
-Refer to **`.env.example`** in the project root. Never paste real keys into `.env.example`, client code under `src/`, or version control.
+Refer to **`.env.example`** in the project root. Never paste real keys into `.env.example`, `ecosystem.config.cjs`, client code under `src/`, or version control.
 
 ```dotenv
 # GEMINI_API_KEY: Required for Gemini AI API calls.
@@ -109,8 +144,10 @@ GEMINI_MODEL="gemini-4-hydrogen"
 APP_URL="MY_APP_URL"
 ```
 
-- `GEMINI_API_KEY`: Read exclusively on the server in `server.ts`. Error messages and logs sanitize any key-like strings before logging or returning responses.
+- `PORT`: Optional listening port for Express (defaults to `3000`; can also be passed via `-p` or `--port`).
+- `GEMINI_API_KEY`: Required server-side secret read exclusively from `process.env` in `server.ts`. Error messages and logs sanitize any key-like strings before logging or returning responses.
 - `GEMINI_MODEL`: Optional server-side override read by `getGeminiModel()` in `server/geminiConfig.ts` so you can switch Gemini models without editing code.
+- `APP_URL`: Optional hosted application URL injected in cloud environments.
 
 ---
 
@@ -153,7 +190,7 @@ Psychological Check-up uses a defense-in-depth safety architecture across client
 - **Not Medical or Clinical Care**: Calm Companion provides general psychoeducation and mindfulness suggestions only; it cannot replace licensed counselors, psychologists, or emergency responders.
 - **Free-Tier API Quota Limits (`429 / RESOURCE_EXHAUSTED`)**: Shared or free-tier Gemini API keys have daily and per-minute rate limits. When a `429` occurs, the app stops retrying immediately and displays a calm daily-limit notice directing users to **"Need help now?"** if they need immediate support.
 - **Limits of Keyword Matching**: Rule-based keyword and phrase matching cannot understand every slang expression, typo, metaphor, or regional dialect (especially across Cebuano/Bisaya and Tagalog variations), and may occasionally miss indirect distress signals. Native speaker review of `src/constants/crisisKeywords.ts` is recommended.
-- **Local-Only Persistence**: Stress logs live only in the current browser's `localStorage` and do not sync across devices. Chat session memory on the server resets if the server restarts.
+- **Local-Only Persistence**: Stress logs live only in the current browser's `localStorage` and do not sync across devices. Active Calm Chat history lives in the browser for the current page visit and is sent with each `/api/chat` request, so refreshing the page starts a fresh chat.
 
 ---
 

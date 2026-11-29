@@ -1,5 +1,6 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -10,7 +11,6 @@ import {
   type GenerateContentConfig,
   type GenerateContentResponse,
 } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 import {
   GENERATION_PARAMS,
   ROUTINE_RESPONSE_SCHEMA,
@@ -20,12 +20,45 @@ import {
 } from './server/geminiConfig.ts';
 import { findMatchedCrisisKeyword } from './src/constants/crisisKeywords.ts';
 
-dotenv.config();
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+// Load local .env file when it exists (without overriding variables already set in process.env)
+const candidateEnvPaths = [
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(__dirname, '.env'),
+  path.resolve(__dirname, '..', '.env'),
+];
+const envFilePath = candidateEnvPaths.find((candidate) => fs.existsSync(candidate));
+if (envFilePath) {
+  dotenv.config({ path: envFilePath });
+}
+
+function resolvePort(argv: string[], envPort: string | undefined): number {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '-p' || arg === '--port') {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+        return parsed;
+      }
+    } else if (arg.startsWith('--port=') || arg.startsWith('-p=')) {
+      const parsed = Number(arg.slice(arg.indexOf('=') + 1));
+      if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+        return parsed;
+      }
+    }
+  }
+
+  const parsedEnv = Number(envPort);
+  if (Number.isInteger(parsedEnv) && parsedEnv >= 1 && parsedEnv <= 65535) {
+    return parsedEnv;
+  }
+  return 3000;
+}
+
+const PORT = resolvePort(process.argv.slice(2), process.env.PORT);
+const MAX_CHAT_MESSAGES = 40;
 const VALID_ROLES = new Set(['student', 'staff']);
 const VALID_RESPONSE_TYPES = new Set([
   'routine',
@@ -40,48 +73,6 @@ const BLOCKED_FINISH_REASONS = new Set<string>([
   FinishReason.BLOCKLIST,
   FinishReason.SPII,
 ]);
-
-// In-memory conversation history per chat session (only completed, non-blocked turns are committed)
-const MAX_SESSIONS = 100;
-const MAX_SESSION_MESSAGES = 40;
-const sessionHistories = new Map<string, Content[]>();
-
-function buildHistoryForCurrentRequest(
-  sessionId: string | null,
-  clientMessages: Content[],
-): Content[] {
-  if (!sessionId) {
-    return clientMessages;
-  }
-
-  const stored = sessionHistories.get(sessionId);
-  if (!stored || clientMessages.length >= stored.length) {
-    return clientMessages.slice(-MAX_SESSION_MESSAGES);
-  }
-
-  // Only append the latest single user turn when a caller omits prior history
-  const latestUser = clientMessages[clientMessages.length - 1];
-  return latestUser
-    ? normalizeConversationTurns([...stored, latestUser]).slice(-MAX_SESSION_MESSAGES)
-    : stored;
-}
-
-function commitCompletedChatTurn(
-  sessionId: string | null,
-  requestHistory: Content[],
-  assistantText: string,
-) {
-  if (!sessionId || !assistantText.trim()) return;
-  if (!sessionHistories.has(sessionId) && sessionHistories.size >= MAX_SESSIONS) {
-    const oldestKey = sessionHistories.keys().next().value;
-    if (oldestKey) sessionHistories.delete(oldestKey);
-  }
-  const updated = [
-    ...requestHistory,
-    { role: 'model' as const, parts: [{ text: assistantText }] },
-  ].slice(-MAX_SESSION_MESSAGES);
-  sessionHistories.set(sessionId, updated);
-}
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -517,19 +508,15 @@ async function startServer() {
     }
   });
 
-  // POST /api/chat — Streaming SSE conversation with Calm Companion
+  // POST /api/chat — Stateless streaming SSE conversation with Calm Companion
   app.post('/api/chat', async (req, res) => {
     const requestStartMs = Date.now();
     const body = req.body ?? {};
     const role = body.role === 'staff' ? 'staff' : 'student';
-    const sessionId =
-      typeof body.sessionId === 'string' && body.sessionId.trim().length <= 128
-        ? body.sessionId.trim()
-        : null;
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
 
     console.log(
-      `[POST /api/chat] Request received | sessionId=${sessionId ?? 'none'} | role=${role} | rawMessages=${rawMessages.length}`,
+      `[POST /api/chat] Request received | role=${role} | rawMessages=${rawMessages.length}`,
     );
 
     if (!Array.isArray(body.messages) || rawMessages.length === 0) {
@@ -551,7 +538,7 @@ async function startServer() {
             typeof (m as { content?: unknown }).content === 'string' &&
             (m as { content: string }).content.trim().length > 0,
         )
-        .slice(-MAX_SESSION_MESSAGES)
+        .slice(-MAX_CHAT_MESSAGES)
         .map((m: { role: 'user' | 'assistant'; content: string }) => ({
           role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
           parts: [{ text: m.content.slice(0, 1200) }],
@@ -565,7 +552,7 @@ async function startServer() {
         });
       }
 
-      conversationHistory = buildHistoryForCurrentRequest(sessionId, normalizedMessages);
+      conversationHistory = normalizedMessages;
       console.log(
         '[POST /api/chat] Conversation history structure:',
         JSON.stringify(
@@ -909,8 +896,6 @@ async function startServer() {
             showCrisisModal: true,
             reason: 'EMPTY',
           });
-        } else {
-          commitCompletedChatTurn(sessionId, conversationHistory, fullReply);
         }
 
         if (!res.writableEnded) {
@@ -950,15 +935,30 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isDevServer =
+    process.env.NODE_ENV !== 'production' && path.extname(__filename) === '.ts';
+
+  if (isDevServer) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
+    const candidateDistPaths = [
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '..', 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ];
+    const distPath =
+      candidateDistPaths.find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ??
+      candidateDistPaths[0];
+
     app.use(express.static(distPath));
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });

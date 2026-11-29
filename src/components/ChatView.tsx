@@ -24,11 +24,6 @@ export function ChatView({
   onConsumePendingPrompt,
   onShowCrisisModal,
 }: ChatViewProps) {
-  const [sessionId] = useState<string>(() =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `session-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome-1',
@@ -157,7 +152,6 @@ export function ChatView({
         headers: { 'Content-Type': 'application/json' },
         signal: abortController.signal,
         body: JSON.stringify({
-          sessionId,
           role,
           messages: payloadMessages.map((m) => ({
             role: m.role,
